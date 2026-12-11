@@ -78,6 +78,8 @@ The reports use **February 2025**, as specified in [BUSINESS_QUESTIONS.md](BUSIN
 | Abena's Science session history | Rescheduled from 12 to 13 to 19 February; reconstructed charge: GHS 60 |
 | Kojo's rate on 10 February | GHS 60 per hour |
 
+Q2 sums the preserved amounts in `charge_amount`, so later rate corrections do not change reported revenue. If an attended participation has no charge, `missing_charge_count` flags it and the subject total is returned as unknown. Reconstructed seed charges are included; held bookings remain excluded.
+
 ## Run the Java demo
 
 The repositories provide `create`, `findById`, `findAll`, `update` and `delete`. The demo creates, reads, updates and deletes temporary records for both entities, leaving existing seed records unchanged.
@@ -137,7 +139,7 @@ Deferred checks validate participant counts and attendance at transaction comple
 
 ### Historical rates, billing and auditing
 
-Rates have effective dates, so the database selects the rate applicable on the actual session date. A later price change does not erase the earlier rate. Charges preserve their applied rate and duration, and a view calculates the amount using fixed-point decimal arithmetic in GHS. Historical rate corrections may change recalculated service revenue, while an existing charge remains unchanged for dispute handling.
+Rates have effective dates, so the database selects the rate applicable on the actual session date. A later price change does not erase the earlier rate. Charges preserve their applied rate and duration, and a view calculates the amount using fixed-point decimal arithmetic in GHS. Q2 sums those preserved charge amounts, keeping reported revenue consistent with billing history even if a historical rate is corrected.
 
 Session, participation and rate triggers record typed old/new values, the actor, database time and a reason in the same transaction as the change. Effective dates describe when a price applies; audit timestamps describe when an action was recorded. New audited changes require an active actor and reason through `set_change_context`. The application supplies staff identity, while restricted database roles protect the history. Imported events leave unavailable original actors or timestamps null rather than inventing them.
 

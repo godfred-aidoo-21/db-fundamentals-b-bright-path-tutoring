@@ -17,30 +17,22 @@ LEFT JOIN bright_path.session s
 GROUP BY t.tutor_id, t.full_name
 ORDER BY completed_sessions DESC, t.full_name, t.tutor_id;
 
--- Q2: Rank subjects by February completed-service revenue at each student's session-date rate.
--- Round each participant's charge to two decimal places before summing.
--- A missing rate makes the subject total unknown instead of silently understating it.
--- This calculates service revenue, not payments collected. Group pricing remains unagreed.
+-- Q2: Rank subjects by preserved charges for completed February sessions.
+-- Charge amounts use the applied historical rate and minutes, not editable rate history.
+-- A missing charge makes the subject total unknown instead of silently understating it.
+-- Includes reconstructed seed charges, not evidence of invoices issued or payments collected.
 SELECT sub.subject_id,
        sub.name AS subject,
        count(DISTINCT s.session_id) AS completed_sessions,
-       count(*) FILTER (WHERE r.rate_version_id IS NULL) AS missing_rate_count,
-       CASE WHEN count(*) FILTER (WHERE r.rate_version_id IS NULL) = 0
-            THEN sum(round(r.hourly_rate_ghs *
-                     (extract(epoch FROM (s.ends_at - s.starts_at)) / 3600), 2))
+       count(*) FILTER (WHERE c.charge_id IS NULL) AS missing_charge_count,
+       CASE WHEN count(*) FILTER (WHERE c.charge_id IS NULL) = 0
+            THEN sum(c.amount_ghs)
        END AS revenue_ghs
 FROM bright_path.session s
 JOIN bright_path.subject sub ON sub.subject_id = s.subject_id
 JOIN bright_path.participation p ON p.session_id = s.session_id
                                  AND p.attendance_status = 'ATTENDED'
-LEFT JOIN LATERAL (
-    SELECT rv.rate_version_id, rv.hourly_rate_ghs
-    FROM bright_path.rate_version rv
-    WHERE rv.student_id = p.student_id
-      AND rv.effective_from <= (s.starts_at AT TIME ZONE 'Africa/Accra')::date
-    ORDER BY rv.effective_from DESC
-    LIMIT 1
-) r ON true
+LEFT JOIN bright_path.charge_amount c ON c.participation_id = p.participation_id
 WHERE s.status = 'COMPLETED'
   AND s.starts_at >= TIMESTAMP '2025-02-01 00:00' AT TIME ZONE 'Africa/Accra'
   AND s.starts_at <  TIMESTAMP '2025-03-01 00:00' AT TIME ZONE 'Africa/Accra'
