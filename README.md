@@ -38,9 +38,6 @@ bright-path-tutoring/
 │   ├── import.sql               # Staging, provenance and rerun protection
 │   ├── seed.sql                 # Normalized seed transformation
 │   └── queries.sql              # Five annotated business reports
-├── tests/
-│   ├── check_schema.py          # Permissions and concurrent-booking checks
-│   └── check_import.py          # Import, history and rerun checks
 ├── .gitignore
 ├── BUSINESS_QUESTIONS.md
 ├── MODEL.md
@@ -52,7 +49,6 @@ bright-path-tutoring/
 | [data/](data/) | Preserves the original exports, including source errors and inconsistencies. |
 | [scripts/](scripts/) | Provides the command-line entry point for importing CSV files into PostgreSQL. |
 | [sql/](sql/) | Defines the database, stages and transforms source data, and answers the five business questions. |
-| [tests/](tests/) | Runs schema and import checks in generated disposable databases. |
 
 The root documents contain the [data model](MODEL.md), [reporting requirements](BUSINESS_QUESTIONS.md) and this setup guide.
 
@@ -61,7 +57,7 @@ The root documents contain the [data model](MODEL.md), [reporting requirements](
 ### Prerequisites
 
 - Docker with a running Docker engine.
-- Python 3 for the CSV import command and optional integration runners. No third-party Python packages are required.
+- Python 3 for the CSV import command. No third-party Python packages are required.
 - PowerShell for the commands below, run from the repository root.
 
 The database targets PostgreSQL 17 and has been verified against PostgreSQL **17.12**. The schema uses the `btree_gist` extension.
@@ -112,8 +108,6 @@ With PostgreSQL running locally and its command-line tools on PATH:
 createdb -h localhost -p 5432 -U postgres bright_path
 psql -h localhost -p 5432 -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/schema.sql
 ```
-
-The Python integration runner currently uses Docker.
 
 ## Import and seed data
 
@@ -179,14 +173,6 @@ ORDER BY s.session_id::integer;
 
 Staging, issues and mappings are import evidence, separate from the 15 normalized operational tables. They retain source repetitions deliberately, have restricted access and cannot be rewritten by the application.
 
-### Optional import checks
-
-```powershell
-python tests/check_import.py --container labdb
-```
-
-The runner creates and removes its own disposable database. It checks invalid-rate rollback, broken reschedule rejection, exact CSV field preservation, expected seed counts, reconstructed charge totals, held-conflict counts, rerun safety and refusal to merge a changed batch. The original CSV files remain unchanged.
-
 ## Business reporting queries
 
 [sql/queries.sql](sql/queries.sql) contains the five required SELECT statements, each with a one-line explanation. Run an individual statement in pgAdmin's Query Tool, or execute the full file from PowerShell:
@@ -215,7 +201,7 @@ All reports exclude held source bookings 39 and 40. Combined subject revenue is 
 
 Q1 keeps date and status filters inside its LEFT JOIN so tutors with no completed sessions remain visible. Q2 flags missing rates and returns an unknown total for the affected subject rather than silently dropping those participations. Q4 repeats the same charge alongside each history event for context; it is one charge, not a charge for each reschedule. Unknown historical change actors and timestamps remain null. Q5 returns an UNKNOWN rate for an existing student when the requested date precedes available rate history.
 
-The queries were executed successfully using application-role access. Results were checked against the original CSVs, including zero-activity reporting, the 15 February rate boundary, dates before the baseline, and a different connection timezone. No additional test files were added for these queries.
+The queries were executed successfully using application-role access. Results were checked against the original CSVs, including zero-activity reporting, the 15 February rate boundary, dates before the baseline, and a different connection timezone.
 
 ## Working in pgAdmin
 
@@ -231,7 +217,7 @@ SELECT * FROM bright_path.session ORDER BY session_id;
 SELECT * FROM bright_path.charge_amount ORDER BY charge_id;
 ```
 
-Expected row counts are 7, 37 and 31 respectively. For the required reports, open `sql/queries.sql` and execute the selected query. These are read-only statements and do not require audit context. SQL verification files are not part of the current project structure.
+Expected row counts are 7, 37 and 31 respectively. For the required reports, open `sql/queries.sql` and execute the selected query. These are read-only statements and do not require audit context.
 
 ## Database usage
 
@@ -288,25 +274,11 @@ The schema creates group roles, not login accounts or passwords. An administrato
 
 Trusted import sessions may enable `bright_path.import_mode` to load known history without inventing original actors or timestamps. Automatic audit events are suppressed in this mode, and the importer must supply the historical events explicitly. Application sessions cannot authorize this bypass by setting the configuration value alone.
 
-## Optional developer checks
-
-The Python integration suites are supporting tools, not additional lab deliverables or a requirement for running reports in pgAdmin. They passed against PostgreSQL 17.12. Run them when checking schema or import changes:
-
-```powershell
-python tests/check_schema.py --container labdb
-python tests/check_import.py --container labdb
-```
-
-Each runner creates a uniquely named disposable database, installs the schema and removes its own database afterward. The schema suite checks application-role auditing, audit permissions, isolation requirements, authorized import behaviour and concurrent booking protection. Role tests use `SET SESSION AUTHORIZATION`; password authentication and the future JDBC application's identity handling require separate verification.
-
-The import suite checks invalid-rate rollback, broken reschedule rejection, preservation of every source field, expected seed counts and charge totals, repeat-run protection and refusal to merge changed source files. The schema creates NOLOGIN group roles that remain cluster-wide after a disposable database is removed.
-
 ## Data quality and reporting
 
 The supplied exports contain conflicting tutor bookings, a multi-row rescheduling chain, repeated current rates, inconsistent email capitalization and tutor-subject discrepancies. Import processing must preserve the originals, record its decisions and keep unresolved conflicts out of the operational schedule.
 
 Required reporting uses **February 2025**, including tutors with no completed sessions. Revenue must use historical rates rather than the current rate repeated in the source exports. Full details are documented in [BUSINESS_QUESTIONS.md](BUSINESS_QUESTIONS.md) and [MODEL.md](MODEL.md).
-
 
 ## Implementation status
 
