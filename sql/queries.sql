@@ -19,6 +19,7 @@ ORDER BY completed_sessions DESC, t.full_name, t.tutor_id;
 
 -- Q2: Rank subjects by preserved charges for completed February sessions.
 -- Charge amounts use the applied historical rate and minutes, not editable rate history.
+-- Missing charges are counted per attended participant, including each student in a group.
 -- A missing charge makes the subject total unknown instead of silently understating it.
 -- Includes reconstructed seed charges, not evidence of invoices issued or payments collected.
 SELECT sub.subject_id,
@@ -59,7 +60,15 @@ ORDER BY attendance_concerns DESC, st.full_name, st.student_id;
 -- Q4: Reconstruct Abena's Science session delivered on 19 February and its applied charge.
 -- Event ID preserves the imported sequence when the original change time is unknown.
 -- A charge is repeated on each event row for context, not charged once per reschedule.
--- Name/date filters identify the supplied example. Use student/session IDs in application code.
+-- Source record 38 identifies the requested delivered session without matching person names.
+-- Resolve its operational ID through provenance because generated IDs can differ between loads.
+WITH requested_session AS (
+    SELECT DISTINCT history.session_id
+    FROM bright_path_import.source_session source_record
+    JOIN bright_path_import.session_map mapping USING (batch_id, source_row)
+    JOIN bright_path.session_event history USING (session_event_id)
+    WHERE source_record.session_id = '38'
+)
 SELECT st.student_id,
        st.full_name AS student,
        s.session_id,
@@ -70,9 +79,9 @@ SELECT st.student_id,
        e.old_ends_at AT TIME ZONE 'Africa/Accra' AS previous_end,
        e.new_ends_at AT TIME ZONE 'Africa/Accra' AS scheduled_end,
        previous_tutor.full_name AS previous_tutor,
-       revised_tutor.full_name AS tutor,
+       event_tutor.full_name AS tutor,
        previous_subject.name AS previous_subject,
-       revised_subject.name AS subject,
+       event_subject.name AS subject,
        e.old_session_kind AS previous_kind,
        e.new_session_kind AS session_kind,
        e.old_status AS previous_status,
@@ -85,19 +94,17 @@ SELECT st.student_id,
        c.amount_ghs,
        c.record_kind
 FROM bright_path.session s
-JOIN bright_path.subject current_subject ON current_subject.subject_id = s.subject_id
+JOIN requested_session requested ON requested.session_id = s.session_id
 JOIN bright_path.participation p ON p.session_id = s.session_id
 JOIN bright_path.student st ON st.student_id = p.student_id
 JOIN bright_path.session_event e ON e.session_id = s.session_id
 LEFT JOIN bright_path.tutor previous_tutor ON previous_tutor.tutor_id = e.old_tutor_id
-JOIN bright_path.tutor revised_tutor ON revised_tutor.tutor_id = e.new_tutor_id
+JOIN bright_path.tutor event_tutor ON event_tutor.tutor_id = e.new_tutor_id
 LEFT JOIN bright_path.subject previous_subject ON previous_subject.subject_id = e.old_subject_id
-JOIN bright_path.subject revised_subject ON revised_subject.subject_id = e.new_subject_id
+JOIN bright_path.subject event_subject ON event_subject.subject_id = e.new_subject_id
 LEFT JOIN bright_path.actor a ON a.actor_id = e.actor_id
 LEFT JOIN bright_path.charge_amount c ON c.participation_id = p.participation_id
-WHERE st.full_name = 'Abena Osei'
-  AND current_subject.name = 'Science'
-  AND s.status = 'COMPLETED'
+WHERE s.status = 'COMPLETED'
   AND s.starts_at >= TIMESTAMP '2025-02-19 00:00' AT TIME ZONE 'Africa/Accra'
   AND s.starts_at <  TIMESTAMP '2025-02-20 00:00' AT TIME ZONE 'Africa/Accra'
 ORDER BY s.session_id, e.session_event_id;
