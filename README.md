@@ -25,6 +25,12 @@ bright-path-tutoring/
 |   |   `-- GuardianRepository.java
 |   `-- demo/
 |       `-- Demo.java
+|-- src/test/java/com/brightpath/
+|   |-- repository/
+|   |   |-- StudentRepositoryTest.java
+|   |   `-- GuardianRepositoryTest.java
+|   `-- support/
+|       `-- PostgresRepositoryTestSupport.java
 |-- MODEL.md                      # ERDs, keys and ambiguity log
 |-- BUSINESS_QUESTIONS.md          # Reporting requirements
 |-- pom.xml                       # Java build and JDBC dependency
@@ -114,6 +120,18 @@ Successful execution ends with:
 ```text
 CRUD demo completed. Temporary student and guardian deleted; existing records preserved.
 ```
+
+## JUnit tests
+
+With Docker running, execute:
+
+```powershell
+mvn test
+```
+
+JUnit Jupiter runs the repository tests against disposable PostgreSQL 17 containers managed by Testcontainers. The actual schema is loaded once per test class, and each test runs in a transaction that is rolled back afterward. Containers are stopped when the class finishes. No existing database, seed records or `DB_*` environment settings are used.
+
+Coverage includes CRUD for both entities, missing IDs, quoted names and SQL-like input, nullable guardian contacts, leading zeroes in phone numbers, invalid data, referenced-record deletion protection and rollback across repositories. Maven downloads the dependencies and Docker images on the first run. Results are written to `target/surefire-reports/`.
 
 ## Final design rationale
 
