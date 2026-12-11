@@ -29,7 +29,7 @@
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.5.0</version>
                 <configuration>
-                    <mainClass>com.brightpath.Demo</mainClass>
+                    <mainClass>com.brightpath.demo.Demo</mainClass>
                 </configuration>
             </plugin>
         </plugins>

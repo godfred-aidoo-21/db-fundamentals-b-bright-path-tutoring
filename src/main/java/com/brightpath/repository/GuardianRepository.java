@@ -1,4 +1,6 @@
-package com.brightpath;
+package com.brightpath.repository;
+
+import com.brightpath.model.Guardian;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;

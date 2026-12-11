@@ -1,4 +1,10 @@
-package com.brightpath;
+package com.brightpath.demo;
+
+import com.brightpath.config.ConnectionFactory;
+import com.brightpath.model.Guardian;
+import com.brightpath.model.Student;
+import com.brightpath.repository.GuardianRepository;
+import com.brightpath.repository.StudentRepository;
 
 import java.sql.Connection;
 import java.sql.SQLException;

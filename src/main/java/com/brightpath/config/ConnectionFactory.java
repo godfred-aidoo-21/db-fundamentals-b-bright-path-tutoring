@@ -1,4 +1,4 @@
-package com.brightpath;
+package com.brightpath.config;
 
 import java.sql.Connection;
 import java.sql.DriverManager;

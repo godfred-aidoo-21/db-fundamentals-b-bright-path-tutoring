@@ -38,12 +38,16 @@ bright-path-tutoring/
 │   ├── seed.sql                   # Normalized seed transformation
 │   └── queries.sql                # Five annotated business reports
 ├── src/main/java/com/brightpath/
-│   ├── ConnectionFactory.java     # Connection settings from the environment
-│   ├── Student.java               # Student record
-│   ├── Guardian.java              # Guardian record
-│   ├── StudentRepository.java     # Student CRUD
-│   ├── GuardianRepository.java    # Guardian CRUD
-│   └── Demo.java                  # Plain Java CRUD demonstration
+│   ├── config/
+│   │   └── ConnectionFactory.java # Database connection configuration
+│   ├── model/
+│   │   ├── Student.java           # Student record
+│   │   └── Guardian.java          # Guardian record
+│   ├── repository/
+│   │   ├── StudentRepository.java # Student CRUD
+│   │   └── GuardianRepository.java # Guardian CRUD
+│   └── demo/
+│       └── Demo.java              # Plain Java entry point
 ├── pom.xml                        # Java build and PostgreSQL JDBC dependency
 ├── .gitignore
 ├── BUSINESS_QUESTIONS.md
@@ -236,6 +240,15 @@ Expected row counts are 7, 37 and 31 respectively. For the required reports, ope
 ## Java JDBC data access
 
 The Java layer provides full CRUD for students and guardians. It uses the PostgreSQL JDBC driver and plain Java, with no application framework. Maven compiles for Java 17.
+
+| Package | Responsibility |
+| --- | --- |
+| `com.brightpath.config` | Creates database connections from environment settings |
+| `com.brightpath.model` | Defines student and guardian records |
+| `com.brightpath.repository` | Performs parameterized JDBC CRUD operations |
+| `com.brightpath.demo` | Runs the CRUD demonstration and manages its transaction |
+
+The Maven entry point is `com.brightpath.demo.Demo`.
 
 Both repositories expose `create`, `findById`, `findAll`, `update` and `delete`. Missing IDs return `Optional.empty()` when read and `false` when updated or deleted. SQL values are bound through `PreparedStatement`; names and other values are never concatenated into SQL. Nullable phone/email fields are supported, subject to the database's requirement for at least one guardian contact method.
 
