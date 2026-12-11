@@ -19,16 +19,26 @@ bright-path-tutoring/
 |   |   `-- ConnectionFactory.java
 |   |-- model/
 |   |   |-- Student.java
-|   |   `-- Guardian.java
+|   |   |-- Guardian.java
+|   |   |-- StudentInput.java
+|   |   `-- GuardianInput.java
 |   |-- repository/
 |   |   |-- StudentRepository.java
 |   |   `-- GuardianRepository.java
+|   |-- transaction/
+|   |   `-- TransactionRunner.java
 |   `-- demo/
 |       `-- Demo.java
 |-- src/test/java/com/brightpath/
 |   |-- repository/
 |   |   |-- StudentRepositoryTest.java
 |   |   `-- GuardianRepositoryTest.java
+|   |-- fixture/
+|   |   `-- StudentGuardianFixture.java
+|   |-- transaction/
+|   |   `-- TransactionRunnerTest.java
+|   |-- demo/
+|   |   `-- DemoTest.java
 |   `-- support/
 |       `-- PostgresRepositoryTestSupport.java
 |-- MODEL.md                      # ERDs, keys and ambiguity log
@@ -46,20 +56,21 @@ Requirements: Docker, a PostgreSQL `psql` client, JDK 17 or later, Maven and Pow
 ### 1. Start PostgreSQL and create the database
 
 ```powershell
-docker run --name labdb -e POSTGRES_PASSWORD=lab -p 5433:5432 -d postgres:17
+$dbPort = 5433
+docker run --name labdb -e POSTGRES_PASSWORD=lab -p "${dbPort}:5432" -d postgres:17.12
 docker exec labdb pg_isready -U postgres
 docker exec labdb createdb -U postgres bright_path
 Get-Content -Raw sql/schema.sql | docker exec -i labdb psql -U postgres -d bright_path -v ON_ERROR_STOP=1
 ```
 
-Run each command separately and wait for `accepting connections` before creating the database. The password is for local development. If the container already exists, use `docker start labdb`. If the database is already initialized, skip creation and schema loading. The schema is a one-time installation, not a reset script.
+Run each command separately and wait for `accepting connections` before creating the database. Use the example password only for local development, never for a shared or production deployment. If the container already exists, use `docker start labdb`. If the database is already initialized, skip creation and schema loading. The schema is a one-time installation, not a reset script.
 
-The container is `labdb`, the database is `bright_path`, and the operational tables are in the `bright_path` schema. Port 5433 is the host port used here; adjust commands if your mapping differs.
+The container is `labdb`, the database is `bright_path`, and the operational tables are in the `bright_path` schema. Set `$dbPort` to your mapped host port in the same PowerShell session; the commands default to 5433.
 
 ### 2. Import the supplied data
 
 ```powershell
-psql -h localhost -p 5433 -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/import.sql
+psql -h localhost -p $dbPort -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/import.sql
 ```
 
 Enter the PostgreSQL password when prompted. The import automatically includes `seed.sql`. It uses `psql` commands, so run it in the terminal rather than pgAdmin's Query Tool.
@@ -69,12 +80,12 @@ The initial import requires empty business tables and runs as the schema owner. 
 ### 3. Run the reports
 
 ```powershell
-psql -h localhost -p 5433 -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/queries.sql
+psql -h localhost -p $dbPort -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/queries.sql
 ```
 
 Alternatively, open `bright_path` in pgAdmin's Query Tool and run individual statements from [sql/queries.sql](sql/queries.sql). Tables are under **Schemas > bright_path > Tables**; calculated charges are under **Views > charge_amount**.
 
-The reports use **February 2025**, as specified in [BUSINESS_QUESTIONS.md](BUSINESS_QUESTIONS.md).
+The reports use **February 2025**, as specified in [BUSINESS_QUESTIONS.md](BUSINESS_QUESTIONS.md). The results below correspond to running the report command above after a fresh schema and import of the supplied CSVs on PostgreSQL 17.12.
 
 | Report | Result for accepted seed records |
 | --- | --- |
@@ -84,11 +95,11 @@ The reports use **February 2025**, as specified in [BUSINESS_QUESTIONS.md](BUSIN
 | Abena's Science session history | Rescheduled from 12 to 13 to 19 February; reconstructed charge: GHS 60 |
 | Kojo's rate on 10 February | GHS 60 per hour |
 
-Q2 sums the preserved amounts in `charge_amount`, so later rate corrections do not change reported revenue. If an attended participation has no charge, `missing_charge_count` flags it and the subject total is returned as unknown. Reconstructed seed charges are included; held bookings remain excluded.
+Q2 sums the preserved amounts in `charge_amount`, so later rate corrections do not change reported revenue. If an attended participation has no charge, `missing_charge_count` counts missing participant charges (including individual group participants) and flags it and the subject total is returned as unknown. Reconstructed seed charges are included; held bookings remain excluded. Q4 resolves source record 38 through its import mapping rather than relying on a person's name or a generated session ID.
 
 ## Run the Java demo
 
-The repositories provide `create`, `findById`, `findAll`, `update` and `delete`. The demo creates, reads, updates and deletes temporary records for both entities, leaving existing seed records unchanged.
+The repositories provide `create`, `findById`, `findAll`, `update` and `delete`. Creation takes a `StudentInput` or `GuardianInput` record; updates take the saved entity record. An update returns true when an ID matches, even if its values are unchanged. Update/delete return false only when the ID is absent. The demo creates, reads, updates and deletes temporary records for both entities, leaving existing seed records unchanged.
 
 First, create an application login using an administrator session:
 
@@ -111,9 +122,11 @@ If the login already exists, reuse it. Then run from PowerShell:
 $credential = Get-Credential -UserName bright_path_user -Message 'Bright Path database login'
 $env:DB_USER = $credential.UserName
 $env:DB_PASSWORD = $credential.GetNetworkCredential().Password
-$env:DB_URL = 'jdbc:postgresql://localhost:5433/bright_path'
+$env:DB_URL = "jdbc:postgresql://localhost:${dbPort}/bright_path"
 mvn -q compile exec:java
 ```
+
+For remote connections, configure `DB_URL` with `sslmode=verify-full` and a trusted root certificate. The local Docker example does not configure TLS.
 
 Successful execution ends with:
 
@@ -129,9 +142,9 @@ With Docker running, execute:
 mvn test
 ```
 
-JUnit Jupiter runs the repository tests against disposable PostgreSQL 17 containers managed by Testcontainers. The actual schema is loaded once per test class, and each test runs in a transaction that is rolled back afterward. Containers are stopped when the class finishes. No existing database, seed records or `DB_*` environment settings are used.
+JUnit Jupiter runs the Java tests against disposable PostgreSQL 17.12 containers managed by Testcontainers. JUnit 6.1.3 and Testcontainers 2.0.5 are pinned in `pom.xml` and resolve through Maven Central. The actual schema is loaded once per test class, and each test runs in a transaction that is rolled back afterward. Containers are stopped when the class finishes. No existing database, seed records or `DB_*` environment settings are used.
 
-Coverage includes CRUD for both entities, missing IDs, quoted names and SQL-like input, nullable guardian contacts, leading zeroes in phone numbers, invalid data, referenced-record deletion protection and rollback across repositories. Maven downloads the dependencies and Docker images on the first run. Results are written to `target/surefire-reports/`.
+Coverage includes CRUD, missing and unchanged records, SQL-like guardian and student input, nullable contacts, specific database constraint failures, rollback, demo failure messages and a real serialization conflict followed by a successful transaction retry. Maven downloads the dependencies and Docker images on the first run. All 26 tests passed. Results are written to `target/surefire-reports/`.
 
 ## Final design rationale
 
@@ -173,11 +186,11 @@ A document store could become useful if notes developed complex structures with 
 
 ### Java data access
 
-The JDBC layer uses prepared statements for all queries and binds user values as parameters. Repositories close statements and result sets with try-with-resources, while the caller owns the connection and transaction. The demo closes the connection and rolls back on failure. Configuration comes from environment variables, with no stored database password. Separate model, repository, configuration and demo packages keep responsibilities clear without adding an application framework.
+The JDBC layer uses prepared statements for all queries and binds user values as parameters. Repositories close statements and result sets with try-with-resources, while the caller owns the connection and transaction. The demo closes the connection, reports failures without raw stack traces, and exits with a nonzero status. Its transaction runner rolls back failures and retries the complete operation up to three times for serialization failures or deadlocks. Progress is printed only after a successful commit. Configuration comes from environment variables, with no stored database password. Separate model, repository, configuration and demo packages keep responsibilities clear without adding an application framework.
 
 ### Improvement beyond the brief
 
-Student overlap protection prevents a student from joining simultaneous sessions with different tutors. It reduces scheduling mistakes and avoidable absences. A deferred check reads the normalized session and participation tables, and the database requires SERIALIZABLE transactions for scheduling and related writes to prevent concurrent changes bypassing the check. Clients must retry complete transactions after serialization failures. Tutor overlap protection remains enforced by its exclusion constraint.
+Student overlap protection prevents a student from joining simultaneous sessions with different tutors. It reduces scheduling mistakes and avoidable absences. A deferred check reads the normalized session and participation tables, and the database requires SERIALIZABLE transactions for scheduling and related writes to prevent concurrent changes bypassing the check. The demo retries complete transactions after serialization failures or deadlocks; other callers must follow the same transaction contract. Tutor overlap protection remains enforced by its exclusion constraint.
 
 ## Source decisions and limitations
 
@@ -188,4 +201,4 @@ Student overlap protection prevents a student from joining simultaneous sessions
 - The seed contains **7 students, 4 tutors, 37 sessions and 31 reconstructed charges**, totalling **GHS 2,020 for accepted records only**. These are not proof of issued invoices or payment, and held bookings are excluded from report totals.
 - Group pricing, cancellation fees, invoices, payments and refunds are outside the current billing implementation. Billed sessions cannot be revised until an adjustment workflow is defined.
 
-The schema, SQL import, reporting queries and JDBC demo have been executed successfully against PostgreSQL 17.12. The demo ran using application-role permissions. Before submission, complete any outstanding modelling review, resolve or disclose the held records, and submit the repository link. The original ambiguity log remains in [MODEL.md](MODEL.md).
+The schema, SQL import, reporting queries and JDBC demo have been executed successfully against PostgreSQL 17.12. The demo ran using application-role permissions. The original ambiguity log and source decisions are documented in [MODEL.md](MODEL.md).
