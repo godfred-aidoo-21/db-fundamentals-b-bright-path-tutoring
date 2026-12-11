@@ -1,6 +1,7 @@
 package com.brightpath.repository;
 
 import com.brightpath.model.Student;
+import com.brightpath.model.StudentInput;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -18,14 +19,14 @@ public final class StudentRepository {
         this.connection = connection;
     }
 
-    public Student create(String fullName, boolean active) throws SQLException {
+    public Student create(StudentInput input) throws SQLException {
         String sql = "INSERT INTO bright_path.student (full_name, active) VALUES (?, ?) RETURNING student_id, full_name, active";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, fullName);
-            statement.setBoolean(2, active);
+            statement.setString(1, input.fullName());
+            statement.setBoolean(2, input.active());
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) {
-                    throw new SQLException("Creating the student returned no record.");
+                    throw new SQLException("Creating the student returned no record.", "02000");
                 }
                 return map(result);
             }
@@ -54,6 +55,7 @@ public final class StudentRepository {
         }
     }
 
+    /** Returns true when an ID matches, including an update with unchanged values. */
     public boolean update(Student student) throws SQLException {
         String sql = "UPDATE bright_path.student SET full_name = ?, active = ? WHERE student_id = ?";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {

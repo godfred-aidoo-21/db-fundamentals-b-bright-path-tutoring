@@ -1,6 +1,7 @@
 package com.brightpath.repository;
 
 import com.brightpath.model.Guardian;
+import com.brightpath.model.GuardianInput;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -18,16 +19,16 @@ public final class GuardianRepository {
         this.connection = connection;
     }
 
-    public Guardian create(String fullName, String phone, String email, boolean active) throws SQLException {
+    public Guardian create(GuardianInput input) throws SQLException {
         String sql = "INSERT INTO bright_path.guardian (full_name, phone, email, active) VALUES (?, ?, ?, ?) RETURNING guardian_id, full_name, phone, email, active";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, fullName);
-            statement.setString(2, phone);
-            statement.setString(3, email);
-            statement.setBoolean(4, active);
+            statement.setString(1, input.fullName());
+            statement.setString(2, input.phone());
+            statement.setString(3, input.email());
+            statement.setBoolean(4, input.active());
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) {
-                    throw new SQLException("Creating the guardian returned no record.");
+                    throw new SQLException("Creating the guardian returned no record.", "02000");
                 }
                 return map(result);
             }
@@ -56,6 +57,7 @@ public final class GuardianRepository {
         }
     }
 
+    /** Returns true when an ID matches, including an update with unchanged values. */
     public boolean update(Guardian guardian) throws SQLException {
         String sql = "UPDATE bright_path.guardian SET full_name = ?, phone = ?, email = ?, active = ? WHERE guardian_id = ?";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {

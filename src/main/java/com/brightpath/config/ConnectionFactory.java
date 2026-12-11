@@ -21,7 +21,7 @@ public final class ConnectionFactory {
     private static String required(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Set the " + name + " environment variable before running the demo.");
+            throw new IllegalArgumentException("Set the " + name + " environment variable for the database connection.");
         }
         return value;
     }
