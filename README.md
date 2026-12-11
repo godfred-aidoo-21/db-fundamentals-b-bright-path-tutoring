@@ -14,6 +14,7 @@ The database manages students, guardians, tutors, subjects and session attendanc
 - **Group sessions:** multiple students share one session and one tutor reservation, with individual attendance and progress notes.
 - **Controlled access:** separate application and trusted-import roles protect audit history and imported records.
 - **Business reporting:** five annotated SQL queries cover tutor deliveries, subject revenue, attendance concerns, session history and date-based rates.
+- **Java JDBC access:** complete student and guardian CRUD with prepared statements, safe resource handling and a runnable demo.
 
 ## Architecture
 
@@ -28,16 +29,22 @@ The [data model](MODEL.md) contains the conceptual and logical ERDs, candidate k
 ```text
 bright-path-tutoring/
 ├── data/
-│   ├── tutors.csv               # Original tutor and subject records
-│   ├── sessions.csv             # Original session records
-│   └── rate_changes.csv         # Original rate-change log
-├── scripts/
-│   └── import_data.py           # CSV validation and import entry point
+│   ├── tutors.csv                 # Original tutor and subject records
+│   ├── sessions.csv               # Original session records
+│   └── rate_changes.csv           # Original rate-change log
 ├── sql/
-│   ├── schema.sql               # Operational tables and business rules
-│   ├── import.sql               # Staging, provenance and rerun protection
-│   ├── seed.sql                 # Normalized seed transformation
-│   └── queries.sql              # Five annotated business reports
+│   ├── schema.sql                 # Operational tables and business rules
+│   ├── import.sql                 # SQL-only CSV import and source provenance
+│   ├── seed.sql                   # Normalized seed transformation
+│   └── queries.sql                # Five annotated business reports
+├── src/main/java/com/brightpath/
+│   ├── ConnectionFactory.java     # Connection settings from the environment
+│   ├── Student.java               # Student record
+│   ├── Guardian.java              # Guardian record
+│   ├── StudentRepository.java     # Student CRUD
+│   ├── GuardianRepository.java    # Guardian CRUD
+│   └── Demo.java                  # Plain Java CRUD demonstration
+├── pom.xml                        # Java build and PostgreSQL JDBC dependency
 ├── .gitignore
 ├── BUSINESS_QUESTIONS.md
 ├── MODEL.md
@@ -46,18 +53,18 @@ bright-path-tutoring/
 
 | Directory | Purpose |
 | --- | --- |
-| [data/](data/) | Preserves the original exports, including source errors and inconsistencies. |
-| [scripts/](scripts/) | Provides the command-line entry point for importing CSV files into PostgreSQL. |
-| [sql/](sql/) | Defines the database, stages and transforms source data, and answers the five business questions. |
+| [data/](data/) | Preserves the original business exports. |
+| [sql/](sql/) | Defines the database, transforms source data and answers the business questions. |
+| [src/main/java/](src/main/java/) | Contains the JDBC repositories, entity records, connection factory and demo. |
 
-The root documents contain the [data model](MODEL.md), [reporting requirements](BUSINESS_QUESTIONS.md) and this setup guide.
+The root documents contain the [data model](MODEL.md), [reporting requirements](BUSINESS_QUESTIONS.md) and this setup guide. Maven writes generated build files to `target/`, which is excluded from version control.
 
 ## Getting started
 
 ### Prerequisites
 
 - Docker with a running Docker engine.
-- Python 3 for the CSV import command. No third-party Python packages are required.
+- JDK 17 or later and Maven for the Java JDBC demo.
 - PowerShell for the commands below, run from the repository root.
 
 The database targets PostgreSQL 17 and has been verified against PostgreSQL **17.12**. The schema uses the `btree_gist` extension.
@@ -111,25 +118,32 @@ psql -h localhost -p 5432 -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/s
 
 ## Import and seed data
 
-After initializing a new project database, run the import as its schema owner:
+The import is SQL-only and uses `psql` client commands to load the CSV files. Run it from the repository root so the relative `data/` paths resolve correctly. `sql/import.sql` is the entry point and includes `sql/seed.sql` automatically.
+
+With the installed PostgreSQL client connecting to the current Docker server:
 
 ```powershell
-python scripts/import_data.py --database bright_path --container labdb
+psql -h localhost -p 5433 -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/import.sql
 ```
 
-For a native server, use its administrator connection:
+Use the actual mapped host port reported by `docker port labdb 5432`. For a native server on port 5432, change `-p 5433` to `-p 5432`.
+
+Alternatively, use the container's client without installing a local `psql`:
 
 ```powershell
-python scripts/import_data.py --database bright_path --native --user postgres --host localhost --port 5432
+docker exec labdb mkdir -p /tmp/bright_path_import
+docker cp data labdb:/tmp/bright_path_import/
+docker cp sql labdb:/tmp/bright_path_import/
+docker exec -w /tmp/bright_path_import labdb psql -U postgres -d bright_path -v ON_ERROR_STOP=1 -f sql/import.sql
 ```
 
-The native route uses the installed `psql` executable and its normal connection authentication. `--data-dir` accepts an alternative directory containing all three CSV files. No database password is stored in the scripts.
+Run these commands separately and stop on failure. Copy the files again after changing the source data or SQL. The import uses `\copy`, `\gset` and `\ir`, which are `psql` commands; it cannot be pasted directly into pgAdmin's Query Tool. The five reporting queries are ordinary SQL and can run there.
 
-The loader validates CSV headers and field counts, then streams the source records into the `bright_path_import` schema. It assembles `sql/import.sql` and `sql/seed.sql` into one SERIALIZABLE transaction; those SQL fragments are not standalone seed commands. Any validation or constraint failure rolls back the entire import, including staging and provenance.
+The importer validates CSV headers and loads every source field into staging, then transforms it into the normalized tables in one SERIALIZABLE transaction. Any validation or constraint failure rolls back the complete import. This initial seed requires an initialized schema with empty business tables, including the actor table. It creates the manager identity from the rate log, so no actor bootstrap is needed beforehand. Run it as the schema owner.
 
-This is an initial seed for the supplied exports. It requires empty business tables, including the actor table. The script creates the manager identity from the rate-change log, so no manual actor bootstrap is needed before importing. Schema installation is a separate step.
+A SHA-256 fingerprint of the parsed source fields and row order protects repeat imports. Equivalent CSV quoting or line endings do not create a different dataset. Repeating the same source values exits without adding records or changing the import timestamp. Databases populated by the previous Python loader are also recognised by comparing their preserved source fields. Different input on a populated database requires an explicit migration instead of a second initial seed. No Python importer is required.
 
-A SHA-256 fingerprint identifies the complete set of input files. Running the same files again exits without adding data or changing the import timestamp. Different files are rejected once business data exists; updating an established database requires an explicit migration rather than a second initial seed.
+The SQL-only workflow was run successfully on PostgreSQL 17.12. It produced the expected counts below, safely skipped a repeat import, and recognised the existing `bright_path` data without duplicating it.
 
 ### Import decisions
 
@@ -219,6 +233,64 @@ SELECT * FROM bright_path.charge_amount ORDER BY charge_id;
 
 Expected row counts are 7, 37 and 31 respectively. For the required reports, open `sql/queries.sql` and execute the selected query. These are read-only statements and do not require audit context.
 
+## Java JDBC data access
+
+The Java layer provides full CRUD for students and guardians. It uses the PostgreSQL JDBC driver and plain Java, with no application framework. Maven compiles for Java 17.
+
+Both repositories expose `create`, `findById`, `findAll`, `update` and `delete`. Missing IDs return `Optional.empty()` when read and `false` when updated or deleted. SQL values are bound through `PreparedStatement`; names and other values are never concatenated into SQL. Nullable phone/email fields are supported, subject to the database's requirement for at least one guardian contact method.
+
+Statements and result sets use try-with-resources. The caller owns the connection, allowing several repository operations to share one transaction. The demo owns and closes its connection and rolls back on failure. Referenced students or guardians cannot be deleted because the database retains their history; deactivate them with `update` instead.
+
+### Configure an application login
+
+Use a non-owner login with the existing `bright_path_app` group role. For a new local development login, open an administrator session:
+
+```powershell
+docker exec -it labdb psql -U postgres -d bright_path
+```
+
+Then run in `psql`:
+
+```sql
+CREATE ROLE bright_path_user LOGIN;
+GRANT bright_path_app TO bright_path_user;
+\password bright_path_user
+```
+
+Enter a password at the prompt. For an existing application login, grant the group role rather than creating it again. Exit `psql` with `\q`.
+
+### Run the demo
+
+The connection factory reads these environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `DB_URL` | JDBC URL, including the actual host port and database name |
+| `DB_USER` | Application login with `bright_path_app` membership |
+| `DB_PASSWORD` | Password for that login |
+
+In PowerShell, from the repository root:
+
+```powershell
+$credential = Get-Credential -UserName bright_path_user -Message 'Bright Path database login'
+$env:DB_USER = $credential.UserName
+$env:DB_PASSWORD = $credential.GetNetworkCredential().Password
+$env:DB_URL = 'jdbc:postgresql://localhost:5433/bright_path'
+mvn -q compile exec:java
+```
+
+Port 5433 matches the Docker mapping used for the current project. If your container maps to another host port, adjust `DB_URL`. Check it with `docker port labdb 5432`. A native PostgreSQL server commonly uses port 5432. Connection settings are not stored in the source code.
+
+The demo creates a temporary student and guardian, reads them, updates and reads them again, then deletes them. It also demonstrates missing-ID results and listing records. Names containing an apostrophe and nullable contact fields exercise parameter binding. Existing seed rows are preserved; identity sequences advance normally.
+
+Successful execution ends with:
+
+```text
+CRUD demo completed. Temporary student and guardian deleted; existing records preserved.
+```
+
+The implementation compiled with JDK 25 targeting Java 17 and ran successfully against PostgreSQL 17.12 using a temporary restricted login. Student and guardian contents were compared before and after the run and were unchanged. The validation login was removed afterward. No separate test files were added.
+
 ## Database usage
 
 ### Scheduling and attendance
@@ -289,9 +361,9 @@ Required reporting uses **February 2025**, including tutors with no completed se
 | Seed/import scripts using the supplied records | Implemented and verified, with conflicting bookings held for review |
 | Five annotated business reporting queries | Implemented and verified on the seeded database |
 | Extra business improvement | Student overlap protection implemented and verified |
-| Java JDBC CRUD for two entities | Pending: students and guardians |
-| Runnable plain Java demonstration | Pending |
-| Final design rationale | Initial decisions in MODEL.md; finalize after the JDBC work |
-| Complete submission | Pending completion of the Java work, final documentation and repository submission |
+| Java JDBC CRUD for two entities | Implemented and demonstrated for students and guardians |
+| Runnable plain Java demonstration | Implemented and run successfully with application privileges |
+| Final design rationale | Initial decisions in MODEL.md; final write-up pending |
+| Complete submission | Pending final rationale, outstanding review decisions and repository submission |
 
-The next required implementation is the Java JDBC layer: full create, read, update and delete operations for students and guardians, parameterized queries, safe resource handling and a runnable demo. Resolve or clearly disclose the held source conflicts before treating the reports as complete business totals.
+The remaining work is to finalize the design rationale, complete any outstanding modelling review decisions, and submit the repository. Resolve or clearly disclose the held source conflicts before treating the reports as complete business totals.

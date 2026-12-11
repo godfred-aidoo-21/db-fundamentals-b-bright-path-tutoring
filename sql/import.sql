@@ -1,4 +1,5 @@
--- Executed by scripts/import_data.py, which supplies CSV data and the fingerprint.
+-- SQL-only import entry point. Run from the repository root with psql -f sql/import.sql.
+-- Client-side COPY reads local CSV files. Relative include resolves seed.sql beside this file.
 BEGIN ISOLATION LEVEL SERIALIZABLE;
 SELECT pg_advisory_xact_lock(720251228);
 CREATE SCHEMA IF NOT EXISTS bright_path_import;
@@ -67,7 +68,39 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
-SELECT EXISTS(SELECT FROM bright_path_import.batch WHERE fingerprint='__SOURCE_FINGERPRINT__') AS already_loaded \gset
+CREATE TEMP TABLE load_source_tutor ON COMMIT DROP AS SELECT tutor,subjects FROM bright_path_import.source_tutor WITH NO DATA;
+ALTER TABLE load_source_tutor ADD COLUMN source_row integer GENERATED ALWAYS AS IDENTITY;
+\copy load_source_tutor (tutor,subjects) FROM 'data/tutors.csv' WITH (FORMAT csv, HEADER MATCH, FORCE_NOT_NULL (tutor,subjects))
+CREATE TEMP TABLE load_source_rate ON COMMIT DROP AS SELECT student_name,old_rate_ghs,new_rate_ghs,effective_from,changed_by FROM bright_path_import.source_rate WITH NO DATA;
+ALTER TABLE load_source_rate ADD COLUMN source_row integer GENERATED ALWAYS AS IDENTITY;
+\copy load_source_rate (student_name,old_rate_ghs,new_rate_ghs,effective_from,changed_by) FROM 'data/rate_changes.csv' WITH (FORMAT csv, HEADER MATCH, FORCE_NOT_NULL (student_name,old_rate_ghs,new_rate_ghs,effective_from,changed_by))
+CREATE TEMP TABLE load_source_session ON COMMIT DROP AS SELECT session_id,student_name,guardian_name,guardian_phone,guardian_email,tutor,subject,scheduled_for,duration_min,status,rescheduled_from,hourly_rate_ghs,progress_notes FROM bright_path_import.source_session WITH NO DATA;
+ALTER TABLE load_source_session ADD COLUMN source_row integer GENERATED ALWAYS AS IDENTITY;
+\copy load_source_session (session_id,student_name,guardian_name,guardian_phone,guardian_email,tutor,subject,scheduled_for,duration_min,status,rescheduled_from,hourly_rate_ghs,progress_notes) FROM 'data/sessions.csv' WITH (FORMAT csv, HEADER MATCH, FORCE_NOT_NULL (session_id,student_name,guardian_name,guardian_phone,guardian_email,tutor,subject,scheduled_for,duration_min,status,rescheduled_from,hourly_rate_ghs,progress_notes))
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT FROM load_source_tutor)
+       OR NOT EXISTS(SELECT FROM load_source_rate)
+       OR NOT EXISTS(SELECT FROM load_source_session) THEN
+        RAISE EXCEPTION 'All three CSV files must contain source records';
+    END IF;
+END $$;
+CREATE TEMP VIEW incoming_fingerprint AS
+SELECT encode(sha256(convert_to(jsonb_build_object(
+    'tutors',(SELECT jsonb_agg(to_jsonb(t) ORDER BY source_row) FROM load_source_tutor t),
+    'rates',(SELECT jsonb_agg(to_jsonb(r) ORDER BY source_row) FROM load_source_rate r),
+    'sessions',(SELECT jsonb_agg(to_jsonb(s) ORDER BY source_row) FROM load_source_session s)
+)::text,'UTF8')),'hex') AS fingerprint;
+-- Compare preserved fields as well as new fingerprints so databases populated
+-- by the previous loader remain safely rerunnable without changing their data.
+SELECT EXISTS (
+    SELECT FROM bright_path_import.batch b
+    WHERE b.fingerprint=(SELECT fingerprint FROM incoming_fingerprint)
+       OR encode(sha256(convert_to(jsonb_build_object(
+           'tutors',(SELECT jsonb_agg(to_jsonb(t)-'batch_id' ORDER BY source_row) FROM bright_path_import.source_tutor t WHERE t.batch_id=b.batch_id),
+           'rates',(SELECT jsonb_agg(to_jsonb(r)-'batch_id' ORDER BY source_row) FROM bright_path_import.source_rate r WHERE r.batch_id=b.batch_id),
+           'sessions',(SELECT jsonb_agg(to_jsonb(s)-'batch_id' ORDER BY source_row) FROM bright_path_import.source_session s WHERE s.batch_id=b.batch_id)
+       )::text,'UTF8')),'hex')=(SELECT fingerprint FROM incoming_fingerprint)
+) AS already_loaded \gset
 \if :already_loaded
     \echo Source files already imported; no changes made.
     COMMIT;
@@ -84,11 +117,13 @@ SELECT EXISTS(SELECT FROM bright_path_import.batch WHERE fingerprint='__SOURCE_F
             RAISE EXCEPTION 'Initial seed requires empty business tables; changed files need an explicit migration';
         END IF;
     END $$;
-    INSERT INTO bright_path_import.batch(fingerprint) VALUES ('__SOURCE_FINGERPRINT__') RETURNING batch_id \gset
+    INSERT INTO bright_path_import.batch(fingerprint) SELECT fingerprint FROM incoming_fingerprint RETURNING batch_id \gset
     SET LOCAL bright_path.import_mode='on';
     SET LOCAL TIME ZONE 'Africa/Accra';
-    -- LOAD_CSV_DATA
-    -- NORMALIZE_DATA
+    INSERT INTO bright_path_import.source_tutor(batch_id,source_row,tutor,subjects) SELECT :batch_id,source_row,tutor,subjects FROM load_source_tutor;
+    INSERT INTO bright_path_import.source_rate(batch_id,source_row,student_name,old_rate_ghs,new_rate_ghs,effective_from,changed_by) SELECT :batch_id,source_row,student_name,old_rate_ghs,new_rate_ghs,effective_from,changed_by FROM load_source_rate;
+    INSERT INTO bright_path_import.source_session(batch_id,source_row,session_id,student_name,guardian_name,guardian_phone,guardian_email,tutor,subject,scheduled_for,duration_min,status,rescheduled_from,hourly_rate_ghs,progress_notes) SELECT :batch_id,source_row,session_id,student_name,guardian_name,guardian_phone,guardian_email,tutor,subject,scheduled_for,duration_min,status,rescheduled_from,hourly_rate_ghs,progress_notes FROM load_source_session;
+    \ir seed.sql
     SET CONSTRAINTS ALL IMMEDIATE;
     \echo Import completed. Review bright_path_import.issue before using report totals.
 COMMIT;

@@ -1,4 +1,5 @@
--- Normalized seed transformation, embedded by scripts/import_data.py.
+-- Normalized seed transformation, included by sql/import.sql.
+-- Run the import entry point with psql rather than this fragment on its own.
 -- Import is deliberately limited to these initial business exports.
 SET LOCAL search_path=bright_path,public,pg_catalog;
 CREATE TEMP TABLE clean_session ON COMMIT DROP AS
